@@ -8,28 +8,15 @@ use crate::routes::settings;
 use crate::services::tauri_app::UiCommand;
 use blender_rs::blend_file::BlendFile;
 use blender_rs::models::mode::RenderMode;
-use futures::SinkExt;
 use maud::{PreEscaped, html};
 use semver::Version;
 use serde_json::json;
 use std::fs;
 use std::{path::PathBuf, str::FromStr};
 use tauri::{State, command};
+// Cannot use parking_lot, must use tokio::sync::Mutex for tauri compatibility. Gross
 use tokio::sync::Mutex;
 use uuid::Uuid;
-
-fn render() -> PreEscaped<String> {
-    match collection {
-        Some(list) => render_list_job(list),
-        None => {
-            html! {
-                div {
-                    "No job found!"
-                }
-            }
-        }
-    }
-}
 
 /// Used to render the job list on teh side of the app.
 pub(crate) fn render_list_job(collection: &Vec<CreatedJobDto>) -> PreEscaped<String> {
@@ -210,21 +197,15 @@ pub async fn get_job_detail(
 
 // TODO: we'll need to figure out more about this? How exactly are we going to update the job?
 #[command(async)]
-pub async fn update_job(state: State<'_, Mutex<AppService>>, job_id: Uuid) -> Result<(), String> {
-    let mut app_state = state.lock().await;
-    if let Err(e) = app_state
-        .invoke
-        .send(UiCommand::Job(JobAction::Kill(job_id)))
-        .await
-    {
-        return Err(format!(
-            "Fail to send command to host! Are you sure this app is responsive? {e:?}"
-        )
-        .into());
-    }
-
+pub async fn update_job(state: State<'_, Mutex<AppService>>, _job_id: Uuid) -> Result<(), String> {
+    let mut _app_state = state.lock().await;
+    todo!(
+        "How is this function called? Where am I'm updating the job from? I'm not passing in correct argument passer here?"
+    );
+    // This seems wrong - why am I'm killing the jobs here?
+    // app_state.send(UiCommand::Job(JobAction::Kill(job_id)));
     // TODO: call list_jobs and perform hx-swap-oob here to trigger job list refresh.
-    Ok(())
+    // Ok(())
 }
 
 /// just delete the job from database. Notify peers to abandon task matches job_id
@@ -238,9 +219,7 @@ pub async fn delete_job(
         let mut app_state = state.lock().await;
         let id = Uuid::from_str(job_id).map_err(|e| format!("{e:?}"))?;
         let cmd = UiCommand::Job(JobAction::Kill(id));
-        if let Err(e) = app_state.invoke.send(cmd).await {
-            eprintln!("{e:?}");
-        }
+        app_state.send(cmd);
     }
 
     // now here we need to refresh the list

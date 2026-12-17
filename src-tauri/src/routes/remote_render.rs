@@ -28,10 +28,7 @@ async fn list_versions(app_service: &mut AppService) -> Vec<Version> {
     let event = UiCommand::Blender(BlenderAction::List(sender, QueryMode::Both));
 
     // Send a request to backend services to fetch the query.
-    if let Err(e) = app_service.(event).await {
-        eprintln!("Fail to send event! {e:?}");
-        return Vec::new();
-    }
+    app_service.send(event);
 
     // await until we receive the response back.
     match receiver.select_next_some().await {

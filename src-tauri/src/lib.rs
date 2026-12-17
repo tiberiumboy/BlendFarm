@@ -30,7 +30,6 @@ use dotenvy::dotenv;
 use services::{blend_farm::BlendFarm, server::Server, tauri_app::TauriApp};
 use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
 use std::path::Path;
-use tracing_subscriber::EnvFilter;
 
 // use figment::{
 //     providers::{Env, Format, Json, Toml, Yaml},
@@ -73,9 +72,7 @@ async fn config_sqlite_db(path: impl AsRef<Path>) -> Result<SqlitePool, sqlx::Er
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub async fn run() {
     // TODO: figure out where/how to access tracing subscribers.
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
-        .try_init();
+    tracing_subscriber::fmt().init();
 
     // Loads local environment variable. (Used for database urls)
     dotenv().ok();
@@ -148,11 +145,7 @@ pub async fn run() {
     // https://www.youtube.com/watch?v=1Ql7sQG8snA  // Patterns
     let result = match cli.command {
         // run as client mode.
-        Some(Commands::Service) => {
-            Server::new(context, &db, network_controller.clone())
-                .run(network_controller)
-                .await
-        }
+        Some(Commands::Service) => Server::new(context, &db).run(network_controller).await,
         // run as GUI mode.
         _ => {
             // Test run, I wanted to see if it was possible to send files over to another services.
@@ -162,9 +155,7 @@ pub async fn run() {
             //     }
             // }
             // could spawn in a separate thread?
-            TauriApp::new(context.manager, &db)
-                .run(network_controller)
-                .await
+            TauriApp::new(context.manager, &db).run().await
         }
     };
 

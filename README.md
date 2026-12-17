@@ -7,6 +7,7 @@ This project is inspired by the original project - [LogicReinc](https://github.c
 ## A Word from Developer:
 
 This is still a experimental program I'm working on. If you find bugs or problem with this tool, please create an issue and I will review them when I can. Much of the codebase is experimental of what I've learned over my rust journey. 
+# I do not accept AI generated code changes.
 
 ## TLDR
 
@@ -25,37 +26,6 @@ I humbly present you BlendFarm 2.0, a open-source software completely re-written
 [Blender](https://github.com/tiberiumboy/BlendFarm/tree/main/blender) - Custom library I authored that acts as a blender CLI wrapper to install, invoke, and launch Blender application.
 
 [Blend](https://docs.rs/blend/latest/blend/) - Used to read blender file without blender application to enable extracting information to the user with pre-configured setup (Eevee/Cycle, frame range, Cameras, resolution, last blender version used, etc).
-
-## Network Infrastructure
-
-The overall level of how the network works can be seen below:
-
-```mermaid
-sequenceDiagram
-  participant Network
-  participant Application
-  participant Blender
-  participant Storage
-  Network->>Application: Received Job
-  Application->>Storage: Check Project File
-  Storage-->>Network: Request Project File
-  Network-->>Storage: Download Project File
-  Storage->>Application: Path to Project File 
-  Application->>Blender: Check Blender
-  Blender-->>Storage: Check Local Install
-  Blender-->>Network: Fetch Blender from Network
-  Network-->>Storage: Provide Blender Package
-  Storage-->>Blender: Install Blender
-  Blender->>Application: Blender Interface
-  Application->>Blender: Render Project
-  loop Notification
-    Blender->>Application: Provides Blender Updates
-  end
-  Application->>Network: Broadcast Blender Status
-```
-
- <!-- TODO: Explain how the node will receive a particular frame to render on? -->
-The GUI will submit a gossip message to all of the connected render node, having the blend file available to download. The node will then kick off a background task to handle the job process. This will interface with the blender library to check for the blender installation. If the node doesn't have the proper blender version, it will ask other peers on the network for matching blender version to reduce network traffic from the internet. Afterward, the blender library will invoke the command to start the job. The library outputs status to provide back to the host for real time updates and progress check. Once Blender is completed with the render, the application will receive the notification and publish the completed render image for the host to obtain the image.
 
 ## GUI 
 For new users and anyone who wants to get things done quickly. Simply run the application. When you run the app on computers that will be used as a rendering farm, simply navigate to the app and run as client instead. This will minimize the app into a service application, and under the traybar, you can monitor and check your render progress. To launch the GUI interface from source - simply run from BlendFarm/ directory `cargo tauri dev` to run in development mode or `cargo run build` for production lightweight shippable mode.

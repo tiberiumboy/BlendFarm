@@ -4,21 +4,21 @@
     "type": "split",
     "children": [
       {
-        "id": "e717df9136e2ddf2",
+        "id": "5272c1e4d91666fd",
         "type": "tabs",
         "children": [
           {
-            "id": "03e5951f124a8457",
+            "id": "8b478ff76d4244cb",
             "type": "leaf",
             "state": {
               "type": "markdown",
               "state": {
-                "file": "Architecture/GUI.md",
+                "file": "TODO/Squash history stack from.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "GUI"
+              "title": "Squash history stack from"
             }
           }
         ]
@@ -162,31 +162,31 @@
       "command-palette:Open command palette": false
     }
   },
-  "active": "03e5951f124a8457",
+  "active": "8b478ff76d4244cb",
   "lastOpenFiles": [
-    "Architecture/Portal.md",
-    "Architecture/GUI.md",
-    "Architecture/Network Service.md",
-    "Architecture/Background worker.md",
+    "Task/TODO.md",
+    "Task/Task.md",
+    "Task/Features.md",
+    "Pages/Settings.md",
+    "Pages/Render Job window.md",
+    "Pages/Remote Render.md",
+    "Pages/Pagelist.md",
+    "Images/SettingPage.png",
+    "Images/RenderJobDialog.png",
+    "Images/RemoteJobPage.png",
+    "Bugs/Buglist.md",
+    "Bugs/Node identification not store in database.md",
     "Bugs/Deleting Blender from UI cause app to crash..md",
+    "Architecture/Service mode.md",
+    "Architecture/GUI.md",
+    "Architecture/Portal.md",
+    "Architecture/Network Service.md",
     "Bugs/Program cannot discover itself on the same network.md",
     "Bugs/Render not saved to database.md",
     "Bugs/Unable to discover localhost with no internet connection is established or provided..md",
     "Bugs/Unit test fail - symbol _EMBED_INFO_PLIST already defined.md",
-    "Bugs/Buglist.md",
-    "Pages/Pagelist.md",
-    "Pages/Remote Render.md",
-    "Pages/Render Job window.md",
-    "Pages/Settings.md",
-    "Images/SettingPage.png",
-    "Images/RenderJobDialog.png",
-    "Images/RemoteJobPage.png",
     "Features/Exchange IP address from client to render.py.md",
-    "Bugs/Node identification not store in database.md",
     "Home.md",
-    "Task/TODO.md",
-    "Task/Task.md",
-    "Task/Features.md",
     "Architecture",
     "Features",
     "README.md",
@@ -194,7 +194,6 @@
     "Yamux.md",
     "Job list disappear after switching window.md",
     "Makefile.md",
-    "About.md",
     "Images/dialog_open_bug.png",
     "Images/Setting_page.png",
     "Images",

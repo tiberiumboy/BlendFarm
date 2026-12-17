@@ -1,9 +1,15 @@
 use crate::network::client::Client;
+use blender_rs::manager::ManagerError;
+// why do I need to have category information?
+use blender_rs::services::category::BlenderCategoryError;
+use blender_rs::{blender::BlenderConfig, manager::Manager as BlenderManager};
+use parking_lot::Mutex;
+use std::sync::Arc;
 // use futures::channel::mpsc::{self, Receiver}; // cbor, Config
-use std::io::Result as IoResult;
+use std::io::{Error as IoError, ErrorKind, Result as IoResult};
 
 pub(crate) mod client;
-// pub mod service;
+pub(crate) mod service;
 
 /// Creates the network components, namely:
 ///
@@ -18,8 +24,52 @@ pub(crate) async fn new(
     //(
     Client, //, Receiver<Event>, EventLoop),
 > {
-    let database_path = blender_rs::utils::get_config_folder_path()?;
-    let client = Client::from(database_path).await?;
+    // let database_path = blender_rs::utils::get_config_folder_path()?;
+    let config = BlenderConfig::default();
+    let manager = match BlenderManager::load(config) {
+        Ok(manager) => manager,
+        Err(e) => match e {
+            ManagerError::UnsupportedOS(os) => {
+                return Err(IoError::new(ErrorKind::Unsupported, os));
+            }
+            ManagerError::UnsupportedArch(arch) => {
+                return Err(IoError::new(ErrorKind::Unsupported, arch));
+            }
+            ManagerError::UnableToExtract(e) => return Err(IoError::new(ErrorKind::Other, e)),
+            ManagerError::FetchError(f) => return Err(IoError::new(ErrorKind::BrokenPipe, f)),
+            ManagerError::DownloadNotFound { url, .. } => {
+                return Err(IoError::new(ErrorKind::NotFound, url));
+            }
+            ManagerError::RequestError(r) => {
+                return Err(IoError::new(ErrorKind::AddrNotAvailable, r));
+            }
+            ManagerError::IoError(error) => return Err(error),
+            ManagerError::Category(blender_category_error) => match blender_category_error {
+                BlenderCategoryError::InvalidArch(arch) => {
+                    return Err(IoError::new(ErrorKind::Unsupported, arch));
+                }
+                BlenderCategoryError::UnsupportedOS(os) => {
+                    return Err(IoError::new(ErrorKind::Unsupported, os));
+                }
+                BlenderCategoryError::NotFound => {
+                    return Err(IoError::new(ErrorKind::NotFound, ""));
+                }
+                BlenderCategoryError::Io(error) => return Err(error),
+            },
+            ManagerError::UrlParseError(url) => return Err(IoError::new(ErrorKind::NotFound, url)),
+            ManagerError::PageCacheError(cache) => {
+                return Err(IoError::new(ErrorKind::ResourceBusy, cache));
+            }
+            ManagerError::BlenderError { source } => {
+                return Err(IoError::new(ErrorKind::ResourceBusy, source.to_string()));
+            }
+        },
+    };
+
+    let client = Client::init(Arc::new(Mutex::new(manager)))
+        .await
+        .map_err(|e| IoError::new(ErrorKind::ConnectionRefused, e.to_string()))?;
+    // let client = Client::from(database_path).await?;
     Ok(
         // (
         client,

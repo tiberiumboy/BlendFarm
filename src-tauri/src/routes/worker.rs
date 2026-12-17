@@ -1,3 +1,4 @@
+/*
 use futures::channel::mpsc;
 use futures::{/*SinkExt,*/ StreamExt};
 use maud::html;
@@ -15,9 +16,7 @@ pub async fn list_workers(state: State<'_, Mutex<AppService>>) -> Result<String,
     let (sender, mut receiver) = mpsc::channel(1);
     todo!("Figure out how we can handle displaying discovered peer");
     let cmd = UiCommand::Worker(WorkerAction::List(sender));
-    if let Err(e) = server.send(cmd).await {
-        eprintln!("Fail to send command to fetch workers{e:?}");
-    }
+    server.send(cmd);
 
     match receiver.select_next_some().await {
         Some(data) => {
@@ -49,6 +48,7 @@ pub async fn list_workers(state: State<'_, Mutex<AppService>>) -> Result<String,
         }
     }
 }
+*/
 
 /*
 <div>

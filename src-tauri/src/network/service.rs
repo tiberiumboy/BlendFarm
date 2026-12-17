@@ -1,23 +1,21 @@
-/*
 use crate::services::server::ServerEvent;
 use futures::SinkExt;
 use futures::StreamExt;
-use futures::channel::oneshot;
 use futures::channel::mpsc::{Receiver, Sender};
+use futures::channel::oneshot;
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::PathBuf;
 use tokio::select;
 
+/*
+ * The service module is design to send commands and process event from the network stack,
+ * This program is design as a mailbox - receive incoming request (either network or local) and send out events.
+ * This is the program that will be start automatically in the background, processing all incoming queues
+ */
 
-// Network service module to handle invocation commands to send to network service,
-// as well as handling network event from other peers
 pub struct Service {
-    // swarm behaviour - interface to the network
-    swarm: Swarm<Behaviour>, // TODO: Replace this back to BlendFarmBehaviour once we get network stack working again
-
-    // peers: HashSet<PeerId>,
-
+    // Utilize iroh's network layer here.
     // receive Network command
     command_receiver: Receiver<Command>,
 
@@ -28,8 +26,7 @@ pub struct Service {
     pending_dial: HashMap<PeerId, oneshot::Sender<Result<(), Box<dyn Error + Send>>>>,
     providing_files: HashMap<String, PathBuf>,
     pending_get_providers: HashMap<kad::QueryId, oneshot::Sender<HashSet<PeerId>>>,
-    pending_request_file:
-        HashMap<OutboundRequestId, oneshot::Sender<FileResult<FileData>>>,
+    pending_request_file: HashMap<OutboundRequestId, oneshot::Sender<FileResult<FileData>>>,
 }
 
 // network service will be used to handle and receive network signal. It will also transmit network package over lan
@@ -78,7 +75,6 @@ impl Service {
     */
 
     // here we will deviate handling the file service command.
-
 
     // TODO: Will need to return Result<MessageId, PublishError>... For now let's keep it as-is.
     /*
@@ -129,13 +125,10 @@ impl Service {
                 todo!("Tell swarm to stop listening. stop all listener once lint is working again.");
             },
             */
-
-            Command::FileService(/*service*/ .. ) => todo!("check this out later"), //self.process_file_service(service).await,
+            Command::FileService(/*service*/ ..) => todo!("check this out later"), //self.process_file_service(service).await,
 
             // received server status. Can invoke commands from this broadcast event.
-            Command::Message(Some(multiaddr), status) =>  {
-
-
+            Command::Message(Some(multiaddr), status) => {
                 // if let Err(e) = self.swarm.behaviour_mut().gossipsub.publish(topic, data) {
                 //     eprintln!("Fail to publish gossip message: {e:?}");
                 // }
@@ -254,14 +247,17 @@ impl Service {
                 // Node based event awareness
                 match serde_json::from_slice::<ServerEvent>(&message.data) {
                     Ok(node_event) => {
-                        println!("Received gossip message for server event: {:?}", &node_event);
+                        println!(
+                            "Received gossip message for server event: {:?}",
+                            &node_event
+                        );
                         // if let Err(e) = self.event_sender.send(Event::ServerStatus(node_event)).await {
                         //     eprintln!("Something failed? {e:?}");
                         // }
                     }
                     Err(e) => eprintln!("fail to parse Node topic data! {e:?}"),
                 }
-            },
+            }
             // TODO: Don't think I need this yet? suppressing this for now
             gossipsub::Event::Subscribed { peer_id, .. } => {
                 // topic hash does not implement the behavior for serializer.deserialize implementations.
@@ -463,7 +459,6 @@ impl Service {
 
     // run the network loops
     pub(crate) async fn run(mut self) {
-
         // right now I need to find a way to spin up a loop to handle internal process.
         loop {
             select! {
@@ -476,14 +471,10 @@ impl Service {
     }
 }
 
-
 #[cfg(test)]
 pub mod test {
     // TODO: perform some service test. How can I get the service up and running for this?
 
     // successful test
-    pub(crate) fn mock_service() {
-
-    }
+    pub(crate) fn mock_service() {}
 }
- */

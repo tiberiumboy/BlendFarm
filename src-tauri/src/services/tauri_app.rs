@@ -9,7 +9,6 @@
 use super::{blend_farm::BlendFarm, data_store::sqlite_job_store::SqliteJobStore};
 use crate::network::client::Client as NetworkController;
 use crate::services::blend_farm::BlendFarmError;
-use crate::services::request::FullRequest;
 use crate::services::server::ServerEvent;
 use crate::{
     domains::job_store::{JobError, JobStore},
@@ -22,11 +21,11 @@ use crate::{
         ticket::Ticket,
         // worker::Worker,
     },
-    routes::{index::*, job::*, remote_render::*, settings::*, util::*, worker::*},
+    routes::{index::*, job::*, remote_render::*, settings::*, util::*}, // worker::*
 };
 use async_trait::async_trait;
 use blender_rs::{
-    blend_file::BlendFile,
+    //blend_file::BlendFile,
     blender::{Blender, ComputerGraphicsProgram},
     manager::Manager as BlenderManager,
     models::mode::RenderMode,
@@ -35,7 +34,8 @@ use futures::{SinkExt, StreamExt, channel::mpsc};
 // use iroh_quinn::Connection;
 use semver::Version;
 use sqlx::{Pool, Sqlite};
-use std::{path::PathBuf /* , collections::HashMap, str::FromStr*/};
+use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::{self, Url};
 use tokio::{select, spawn, sync::Mutex};
 
@@ -181,11 +181,31 @@ impl TauriApp {
         tasks
     }
 
-    async fn handle_job_command(&mut self, job_action: JobAction, client: &mut NetworkController) {
+    async fn handle_job_command(&mut self, job_action: JobAction, _client: &mut NetworkController) {
         match job_action {
-            JobAction::Find(job_id, mut sender) => {
-                let result = self.job_store.get_job(&job_id).await;
-                sender.send(result);
+            JobAction::RenderList(id, mut sender) => {
+                // send a list of completed render image collection.
+                let result = self.job_store.get_job(&id).await;
+                if let Err(e) = result {
+                    eprintln!("Unable to query result from database! {e:?}");
+                    sender.cancellation();
+                    return;
+                }
+
+                let _list = match result.unwrap() {
+                    Some(job) => {
+                        vec![job.item]
+                    }
+                    None => Vec::new(),
+                };
+
+                // sender.send(list);
+            }
+            JobAction::Find(job_id, sender) => {
+                match self.job_store.get_job(&job_id).await {
+                    Ok(job) => sender.send(job),
+                    Err(_) => sender.send(None),
+                };
             }
             // TODO: Consider returning a Result<(), JobError>
             JobAction::Update(job) => {
@@ -197,7 +217,17 @@ impl TauriApp {
             JobAction::Create(job, mut sender) => {
                 let result = self.job_store.add_job(job).await;
                 let result = result.map_err(|e| JobError::DatabaseError(e.to_string()));
-                sender.send(result).await.expect("should not drop");
+                match result {
+                    Ok(create) => {
+                        if let Err(e) = sender.send(create) {
+                            eprintln!("Local receiver was dropped!");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Unable to add job! {e:?}");
+                        sender.cancellation();
+                    }
+                };
             }
             JobAction::Kill(job_id) => {
                 if let Err(e) = self.job_store.delete_job(&job_id).await {
@@ -208,12 +238,12 @@ impl TauriApp {
                 // client.send_broadcast_message(server_event).await;
             }
             // TODO: Figure out how we can handle/process this command. How does this get sent out? Do we ask when the user loads the job information or request an update?
-            JobAction::AskForCompletedList(job_id) => {
-                let server_event = ServerEvent::RequestJobInfo(job_id);
-                if let Err(e) = client.send_broadcast_message(server_event).await {
-                    eprintln!("Unable to broadcast message! {e:?}");
-                }
-            }
+            // JobAction::AskForCompletedList(job_id) => {
+            //     let server_event = ServerEvent::RequestJobInfo(job_id);
+            //     if let Err(e) = client.send_broadcast_message(server_event).await {
+            //         eprintln!("Unable to broadcast message! {e:?}");
+            //     }
+            // }
             JobAction::All(mut sender) => {
                 /*
                     There's something wrong with this datastructure.
@@ -224,58 +254,57 @@ impl TauriApp {
                 // TODO: Consider looking into using Iter() mutations. Like Stream
                 let result = self.job_store.list_all().await;
 
-                if let Err(e) = sender.send(result).await {
+                let list = result.unwrap_or_default();
+
+                if let Err(e) = sender.send(list) {
                     eprintln!("Fail to send data back! {e:?}");
                 }
-            }
+            } /*
+              JobAction::Advertise(job_id) =>
+              // Here we will simply add the job to the database, and let client poll them!
+              {
+                  let result = match self.job_store.get_job(&job_id).await {
+                      Ok(job) => job,
+                      Err(e) => {
+                          eprintln!("No Job record found! Skipping! {e:?}");
+                          return ();
+                      }
+                  };
 
-            // Nothing is calling this yet???
-            // this seems to be a server thing?
-            // TODO: May get deleted/replaced?
-            JobAction::Advertise(job_id) =>
-            // Here we will simply add the job to the database, and let client poll them!
-            {
-                let result = match self.job_store.get_job(&job_id).await {
-                    Ok(job) => job,
-                    Err(e) => {
-                        eprintln!("No Job record found! Skipping! {e:?}");
-                        return ();
-                    }
-                };
+                  // first make the file available on the network
+                  if let Some(job) = result {
+                      let project_file: &BlendFile = job.item.as_ref();
+                      let file_name = project_file
+                          .to_path()
+                          .file_name()
+                          .expect("Must have a valid blender file name!"); // this is &OsStr
+                      let _path: &PathBuf = job.item.as_ref();
 
-                // first make the file available on the network
-                if let Some(job) = result {
-                    let project_file: &BlendFile = job.item.as_ref();
-                    let file_name = project_file
-                        .to_path()
-                        .file_name()
-                        .expect("Must have a valid blender file name!"); // this is &OsStr
-                    let _path: &PathBuf = job.item.as_ref();
+                      println!("Reached to this point of code {file_name:?}");
 
-                    println!("Reached to this point of code {file_name:?}");
+                      // Once job is initiated, we need to be able to provide the files for network distribution.
+                      // let _provider = ProviderRule::Default(path.to_path_buf());
+                      // if let Err(e) = client.start_providing(&provider).await {
+                      //     eprintln!("Fail to provide file! {e:?}");
+                      //     return;
+                      // }
 
-                    // Once job is initiated, we need to be able to provide the files for network distribution.
-                    // let _provider = ProviderRule::Default(path.to_path_buf());
-                    // if let Err(e) = client.start_providing(&provider).await {
-                    //     eprintln!("Fail to provide file! {e:?}");
-                    //     return;
-                    // }
+                      // let tasks = Self::generate_tasks(
+                      //     &job,
+                      //     MAX_FRAME_CHUNK_SIZE
+                      //     );
 
-                    // let tasks = Self::generate_tasks(
-                    //     &job,
-                    //     MAX_FRAME_CHUNK_SIZE
-                    //     );
+                      // // so here's the culprit. We're waiting for a peer to become idle and inactive waiting for the next job
+                      // for task in tasks {
+                      //     // problem here - I'm getting one client to do all of the rendering jobs, not the inactive one.
+                      //     // Perform a round-robin selection instead.
 
-                    // // so here's the culprit. We're waiting for a peer to become idle and inactive waiting for the next job
-                    // for task in tasks {
-                    //     // problem here - I'm getting one client to do all of the rendering jobs, not the inactive one.
-                    //     // Perform a round-robin selection instead.
-
-                    //     println!("Sending task to {:?} \nRange( {} - {} )\n", &host, &task.range.start, &task.range.end);
-                    //     client.send_job_event(Some(host.clone()), JobEvent::Render(task)).await;
-                    // }
-                }
-            }
+                      //     println!("Sending task to {:?} \nRange( {} - {} )\n", &host, &task.range.start, &task.range.end);
+                      //     client.send_job_event(Some(host.clone()), JobEvent::Render(task)).await;
+                      // }
+                  }
+              }
+               */
         }
     }
 
@@ -387,6 +416,68 @@ impl TauriApp {
            }
        }
     */
+
+    /// Launch Tauri app.
+    /// In this state, we rely on UI events and events that user pressed to invoke backend services.
+    /// All of the code here should be front facing only. Do not interface backend services directly!
+    /// TODO: Impl mpsc channels to receive UI command enumerations.
+    pub async fn run(
+        self,
+        // mut client: NetworkController, // mut _event_receiver: Receiver<Event>,
+    ) -> Result<(), BlendFarmError> {
+        // this channel is used to send command to the network, and receive network notification back.
+        let (event, mut _command) = mpsc::channel(32);
+        let app_state = AppService::new(event, Arc::new(parking_lot::Mutex::new(self.manager)));
+        let mut_app_state = Mutex::new(app_state);
+
+        // at the start of this program, I need to broadcast existing project file before the rest of the command hooks.
+        // This way, any job pending would have the file already available to distribute across the network.
+
+        // we send the sender to the tauri builder - which will send commands to "from_ui".
+        let app = Self::init_tauri_plugins(tauri::Builder::default())
+            .invoke_handler(tauri::generate_handler![
+                index,
+                open_path,
+                open_dir,
+                select_directory,
+                select_file,
+                create_job,
+                delete_job,
+                get_job_detail,
+                setting_page,
+                edit_settings,
+                get_settings,
+                update_settings,
+                open_dialog_for_blend_file,
+                available_versions,
+                // list_workers,
+                list_jobs,
+                // get_worker,
+                update_output_field,
+                add_blender_installation,
+                install_from_internet,
+                list_blender_installed,
+                disconnect_blender_installation,
+                delete_blender,
+            ])
+            .manage(mut_app_state)
+            .build(tauri::generate_context!("tauri.conf.json"))
+            .expect("Fail to build tauri app - Is there an active display session running?");
+
+        // background thread to handle network process
+        // Could this be treated as mailbox?
+        // spawn(async move {
+        //     loop {
+        //         select! {
+        //             msg = command.select_next_some() => self.handle_command(&mut client, msg).await
+        //             // Some(event) = event_receiver.next() => self.handle_net_event(&mut client, event).await,
+        //         }
+        //     }
+        // });
+
+        app.run(|_, _| {});
+        Ok(())
+    }
 
     async fn handle_setting_command(&mut self, setting_action: SettingsAction) {
         match setting_action {
@@ -684,72 +775,6 @@ impl TauriApp {
             };
         }
     */
-}
-
-#[async_trait]
-impl BlendFarm for TauriApp {
-    /// Launch Tauri app.
-    /// In this state, we rely on UI events and events that user pressed to invoke backend services.
-    /// All of the code here should be front facing only. Do not interface backend services directly!
-    /// TODO: Impl mpsc channels to receive UI command enumerations.
-    async fn run(
-        mut self,
-        mut client: NetworkController, // mut _event_receiver: Receiver<Event>,
-    ) -> Result<(), BlendFarmError> {
-        // this channel is used to send command to the network, and receive network notification back.
-        let (event, mut command) = mpsc::channel(32);
-
-        let app_state = AppService::new(event);
-        let mut_app_state = Mutex::new(app_state);
-
-        // at the start of this program, I need to broadcast existing project file before the rest of the command hooks.
-        // This way, any job pending would have the file already available to distribute across the network.
-
-        // we send the sender to the tauri builder - which will send commands to "from_ui".
-        let app = Self::init_tauri_plugins(tauri::Builder::default())
-            .invoke_handler(tauri::generate_handler![
-                index,
-                open_path,
-                open_dir,
-                select_directory,
-                select_file,
-                create_job,
-                delete_job,
-                get_job_detail,
-                setting_page,
-                edit_settings,
-                get_settings,
-                update_settings,
-                open_dialog_for_blend_file,
-                available_versions,
-                list_workers,
-                list_jobs,
-                // get_worker,
-                update_output_field,
-                add_blender_installation,
-                install_from_internet,
-                list_blender_installed,
-                disconnect_blender_installation,
-                delete_blender,
-            ])
-            .manage(mut_app_state)
-            .build(tauri::generate_context!("tauri.conf.json"))
-            .expect("Fail to build tauri app - Is there an active display session running?");
-
-        // background thread to handle network process
-        // Could this be treated as mailbox?
-        spawn(async move {
-            loop {
-                select! {
-                    msg = command.select_next_some() => self.handle_command(&mut client, msg).await
-                    // Some(event) = event_receiver.next() => self.handle_net_event(&mut client, event).await,
-                }
-            }
-        });
-
-        app.run(|_, _| {});
-        Ok(())
-    }
 }
 
 #[cfg(test)]

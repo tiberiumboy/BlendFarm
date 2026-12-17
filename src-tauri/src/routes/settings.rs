@@ -3,11 +3,11 @@ use crate::models::setting_action::SettingsAction;
 use crate::models::{app_service::AppService, server_setting::ServerSetting};
 use crate::services::tauri_app::{BlenderQuery, QueryMode, UiCommand};
 use blender_rs::blender::{Blender, ComputerGraphicsProgram};
-use futures::SinkExt;
+// use futures::SinkExt;
 use futures::channel::mpsc;
 use maud::{PreEscaped, html};
 use serde_json::json;
-use std::{env, path::PathBuf, process::Command, str::FromStr};
+use std::{path::PathBuf, process::Command, str::FromStr};
 use tauri::{AppHandle, State, command};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::FilePath;
@@ -204,10 +204,7 @@ pub async fn delete_blender(state: State<'_, Mutex<AppService>>, path: &str) -> 
     };
 
     let event = UiCommand::Blender(BlenderAction::Remove(blender));
-    if let Err(e) = app_state.invoke.send(event).await {
-        eprintln!("Fail to send blender action event! {e:?}");
-        return Err(e.to_string());
-    }
+    app_state.send(event);
 
     Ok(())
 }
@@ -219,13 +216,8 @@ pub async fn disconnect_blender_installation(
     blender: Blender,
 ) -> Result<(), String> {
     let mut app_state = state.lock().await;
-
     let event = UiCommand::Blender(BlenderAction::Disconnect(blender));
-    if let Err(e) = app_state.invoke.send(event).await {
-        eprintln!("Fail to send blender action event! {e:?}");
-        return Err(e.to_string());
-    }
-
+    app_state.send(event);
     Ok(())
 }
 
@@ -248,9 +240,7 @@ pub async fn update_settings(
     };
 
     let command = UiCommand::Settings(SettingsAction::Update(new_setting));
-    if let Err(e) = state.invoke.send(command).await {
-        eprintln!("{e:?}");
-    }
+    state.send(command);
     Ok(())
 }
 

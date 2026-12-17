@@ -1,43 +1,43 @@
 use anyhow::Error;
-use blender_rs::blender::Blender;
 use blender_rs::manager::Manager as BlenderManager;
 use blender_rs::models::event::BlenderEvent;
-use blender_rs::utils;
 use futures::prelude::*;
 use iroh::SecretKey;
-use iroh::address_lookup::DnsAddressLookup;
-use iroh::{RelayMode, Endpoint, endpoint::presets};
+use iroh::{Endpoint, RelayMode, endpoint::presets};
 use iroh_blobs::{
-    ALPN, BlobFormat, BlobsProtocol,
+    ALPN,
+    BlobFormat,
+    BlobsProtocol,
     api::{
         Store, TempTag,
         blobs::{
             AddPathOptions, AddProgressItem, ExportMode, ExportOptions, ExportProgressItem,
             ImportMode,
         },
-        remote::GetProgressItem,
     },
     format::collection::Collection,
-    get::{Stats, request::get_hash_seq_and_sizes},
     provider::{
-        self,
-        events::{ConnectMode, EventMask, EventSender, ProviderMessage, RequestUpdate},
+        // self,
+        events::{
+            // ConnectMode, EventMask, EventSender,
+            ProviderMessage,
+            RequestUpdate,
+        },
     },
     // store::fs::FsStore,
     store::mem::MemStore,
     ticket::BlobTicket,
 };
-
 use iroh_mdns_address_lookup::MdnsAddressLookup;
-use iroh_quinn::{Connection};
+use iroh_quinn::Connection;
 use irpc::channel::{mpsc, oneshot};
 use irpc::{Service, rpc_requests};
-
 use n0_future::IterExt;
 use n0_future::{BufferedStreamExt, FuturesUnordered, task::AbortOnDropHandle};
 use parking_lot::Mutex;
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use std::path::absolute;
 use std::{
     collections::{BTreeMap, HashSet},
     io::{Error as IoError, ErrorKind, Result as IoResult},
@@ -45,11 +45,14 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{select, signal, time};
+use tokio::time;
 
-type Connections = BTreeMap<u64, PerConnectionProgress>;
+use crate::models::ticket::Ticket;
+
+type Connections = BTreeMap<ConnectionId, PerConnectionProgress>;
 type ConnectionId = u64;
 type RequestId = u64;
+const ROUTER_TIMEOUT_DURATION_SECONDS: u64 = 2;
 
 // What the status of node machine.
 pub enum Status {
@@ -89,14 +92,11 @@ enum Request {
     Echo(EchoRequest),
 }
 
-// #[derive(Debug, Clone)]
-// pub enum Client {
-//     Local(mpsc::Sender<FullRequest>),
-//     Remote, // TODO: Find out how I can send in connection type from remote?
-//             // files: HashMap<String, PathBuf>,
-//             // db: FsStore,
-//             // cpu: NonZero<u64>,
-// }
+#[derive(Debug, Clone)]
+pub enum ConnectionType {
+    Local(mpsc::Sender<Request>),
+    Remote(Connection), // TODO: Find out how I can send in connection type from remote?
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct EchoService {}
@@ -108,13 +108,8 @@ impl Service for EchoService {
 pub struct Client {
     endpoint: Endpoint,
     blender_manager: Arc<Mutex<BlenderManager>>,
+    // connection_type: ConnectionType,
 }
-
-// #[derive(Debug)]
-// pub enum Client {
-//     Local(oneshot::Sender<Request>),
-//     Remote(Connection),
-// }
 
 #[derive(Debug)]
 struct PerConnectionProgress {
@@ -132,17 +127,23 @@ impl PerConnectionProgress {
 }
 
 impl Client {
-
     const SIZE_LIMIT: usize = 2048;
 
-    fn new(endpoint: Endpoint, blender_manager: Arc<Mutex<BlenderManager>>) -> Self {
-        Self {endpoint, blender_manager }
+    fn new(
+        endpoint: Endpoint,
+        blender_manager: Arc<Mutex<BlenderManager>>, /* , connection_type: ConnectionType*/
+    ) -> Self {
+        Self {
+            endpoint,
+            blender_manager, /* , connection_type*/
+        }
     }
 
     // public interface to invoke client functions for networking.
     // Use this implementation to call remotely.
     pub(crate) async fn init(blender_manager: Arc<Mutex<BlenderManager>>) -> Result<Client, Error> {
         let endpoint = Endpoint::bind(presets::N0).await?;
+
         Ok(Client::new(endpoint, blender_manager))
     }
 
@@ -150,52 +151,53 @@ impl Client {
     // If there are no node active on the network, or none of them have the matching compatible blender version,
     // this will return Ok(None).
     // Otherwise, this function will stream download copy of blender to your machine and install.
-    pub async fn get_blender(&self, version: &Version, manager: &BlenderManager) -> Result<Option<PathBuf>, Error> {
+    pub async fn get_blender(
+        &self,
+        version: &Version,
+        _download_path: impl AsRef<Path>,
+    ) -> Result<Option<PathBuf>, Error> {
         // Use DHT service to call and initialize a file transfer connection.
+        let _category_folder_name = format!(
+            "Blender{}.{}.{}",
+            version.major, version.minor, version.patch
+        );
 
-        // let filename =
-        let category_folder_name = format!("Blender{}.{}", version.major, version.minor);
-        let abs_path = manager.get_config().get_download_destination(&category_folder_name);
-        let filename = Blender::generate_filename(version);
+        let bundle = PathBuf::new();
+        // initialize file transfer call
+        // try network here?
+        println!("Do network stuff here to fetch blender from other available node");
 
-        if blender == None {
-            // try network here?
-            println!("Do network stuff here to fetch blender from other available node");
+        // send a broadcast request asking if anyone on the network that have blender installed.
+        // Once package is available for redistribute, the node will connect to this machine with BlobsTicket
+        // On established, initiate file transfer between this computer and node
+        // once transfer complete, run manager to unpack and install blender
+        // Finally - return Some(Blender) after succeed
+        // let client = Client::receive(ticket);
 
-            // send a broadcast request asking if anyone on the network that have blender installed.
-            // Once package is available for redistribute, the node will connect to this machine with BlobsTicket
-            // On established, initiate file transfer between this computer and node
-            // once transfer complete, run manager to unpack and install blender
-            // Finally - return Some(Blender) after succeed
-            Client::receive(ticket)
-        }
         // request.send(blender)?;
-        Ok(blender)
-        }
+        Ok(Some(bundle))
     }
 
-    pub async fn get_ticket(&self) -> Result<Option<Ticket>> {
-        let (tx, rx) = oneshot::channel();
-        self.
-        Ok(rx.await??)
+    pub async fn get_ticket(&self) -> Result<Option<Ticket>, anyhow::Error> {
+        let (_tx, rx) = oneshot::channel();
+        // self.
+        Ok(rx.await?)
     }
 
     async fn get(&self, key: BlobTicket) -> Result<Option<String>, anyhow::Error> {
-        let request = GetFile { key:  };
-        match self {
-            Self::Local(channel) => {
-                let (tx, rx) = oneshot::channel();
-                let request = FullRequest { request, tx };
-                channel.send(request).await?;
-                Ok(rx.await??)
-            }
-            Self::Remote(connection) => {
-                let key = BlobTicket::
-                let request = Request::Get{key};
-                Self::get_remote(connection, request)
-                todo!("Finish local first before investigating remote.");
-            }
-        }
+        let request = GetFile { key };
+        // Self::Local(channel) => {
+        let (tx, rx) = oneshot::channel();
+        let request = Request { request, tx };
+        channel.send(request).await?;
+        Ok(rx.await??)
+        // }
+        // Self::Remote(connection) => {
+        //     let key = BlobTicket::
+        //     let request = Request::Get{key};
+        //     Self::get_remote(connection, request)
+        //     todo!("Finish local first before investigating remote.");
+        // }
     }
 
     // fn new(db: FsStore, cpu: NonZero<u64>, files: HashMap<String, PathBuf>) -> Self {
@@ -518,71 +520,57 @@ impl Client {
     }
 
     pub async fn receive(ticket: BlobTicket, abs_path: impl AsRef<Path>) -> Result<(), Error> {
-        let addr = ticket.addr().clone();
+        // let addr = ticket.addr().clone();
         let secret_key = SecretKey::generate();
-        // let mut builder = Endpoint::builder(presets::N0)
-        //     // enable network discovery
-        //     .address_lookup(MdnsAddressLookup::builder())
-        //     .alpns(vec![])
-        //     .secret_key(secret_key)
-        //     .relay_mode(RelayMode::Default)
-        //     .await;
+        let builder = Endpoint::builder(presets::N0)
+            // enable network discovery
+            .address_lookup(MdnsAddressLookup::builder())
+            .alpns(vec![])
+            .secret_key(secret_key)
+            .relay_mode(RelayMode::Default);
 
-        // let endpoint = builder
-        //     .bind()
-        //     .await
-        //     .map_err(|e| IoError::new(ErrorKind::AddrNotAvailable, e.to_string()))?;
+        let endpoint = builder
+            .bind()
+            .await
+            .map_err(|e| IoError::new(ErrorKind::AddrNotAvailable, e.to_string()))?;
 
         // let dir_name = format!(".sendme-recv-{}", ticket.hash().to_hex());
         // let iroh_data_dir = std::env::current_dir()?.join(dir_name);
 
         // because this is anyhow errors, intercept it into IoError instead.
+        // TODO: Change this to use FsStore instead
         // let db = FsStore::load(&iroh_data_dir)
         //     .await
         //     .map_err(|e| IoError::new(ErrorKind::BrokenPipe, e.to_string()))?;
         let store = MemStore::new();
 
+        // Create an object to hold downloadable state object. Retain this entry in a record somewhere? Why?
         let downloader = store.downloader(&endpoint);
 
         // download to MemStore
-        // TODO: Change this to use FsStore instead
-        downloader.download(ticket.hash(), Some(ticket.addr().id)).await?;
+        downloader
+            .download(ticket.hash(), Some(ticket.addr().id))
+            .await?;
 
         // export blobs to storage
         store.blobs().export(ticket.hash(), abs_path).await?;
 
         // let db2 = db.clone();
         println!("load done!");
-        // let fut = async {
-        //     // trace!("running");
+
         //     let hash_and_format = ticket.hash_and_format();
         //     let local = db.store
-        //     // trace!("computing local");
         //     // let local = db
         //     //     .remote()
         //     //     .local(hash_and_format)
         //     //     .await
         //     //     .map_err(|e| IoError::new(ErrorKind::ConnectionAborted, e.to_string()))?;
 
-        //     // trace!("local done");
         //     let (stats, total_files, payload_size) = if !local.is_complete() {
-        //         // trace!("{} not complete", hash_and_format.hash);
         //         let connection = endpoint.connect(addr, ALPN).await.map_err(|e| {
         //             IoError::new(std::io::ErrorKind::ConnectionRefused, e.to_string())
         //         })?;
-        //         let (_hash_seq, sizes) = get_hash_seq_and_sizes(
-        //             &connection,
-        //             &hash_and_format.hash,
-        //             1024 * 1024 * 32,
-        //             None,
-        //         )
-        //         .await
-        //         .map_err(|e| IoError::new(ErrorKind::Interrupted, e.to_string()))?;
-        //         // let total_size = sizes.iter().copied().sum::<u64>();
-        //         let payload_size = sizes.iter().skip(2).copied().sum::<u64>();
-        //         let total_files = (sizes.len().saturating_sub(1)) as u64;
-        //         // print the details of the collection only in verbose mode
-        //         // eprintln!("getting {} blobs in total, {}", total_files + 1, total_size);
+
         //         let (tx, _rx) = mpsc::channel(32); // TODO: where was rx used?
         //         // let local_size = local.local_bytes();
         //         let get = db.remote().execute_get(connection, local.missing());
@@ -626,30 +614,7 @@ impl Client {
         //     }
         //     Client::export(&db, collection).await?;
         //     Ok((total_files, payload_size, stats))
-        // };
 
-        // let (total_files, payload_size, stats) = select! {
-        //     x = fut => match x {
-        //         Ok(x) => {
-        //             endpoint.close().await;
-        //             x
-        //         }
-        //         Err(e) => {
-        //             endpoint.close().await;
-        //             // make sure we shutdown the db before exiting
-        //             db2.shutdown().await?;
-        //             eprintln!("error: {e}");
-        //             std::process::exit(1);
-        //         }
-        //     },
-        //     _ = signal::ctrl_c() => {
-        //         endpoint.close().await;
-        //         db2.shutdown().await?;
-        //         std::process::exit(130);
-        //     }
-        // };
-
-        // println!("{total_files:?} {payload_size:?} {stats:?}");
         // tokio::fs::remove_dir_all(iroh_data_dir).await?;
         Ok(())
     }
@@ -666,7 +631,7 @@ impl Client {
             .secret_key(secret_key)
             .relay_mode(relay_mode);
 
-        // use a flat store - todo: use a partial in mem store instead
+        // use a flat store
         // let suffix = "temp";
         // let cwd = std::env::current_dir()?;
         // let blobs_data_dir = cwd.join(format!(".sendme-send-{}", suffix));
@@ -680,7 +645,7 @@ impl Client {
 
         // let blobs_data_dir2 = blobs_data_dir.clone();
         // Created channels across threads
-        let (progress_tx, progress_rx) = mpsc::channel(32);
+        let (_progress_tx, progress_rx) = mpsc::channel(32);
 
         // Create handle
         let _progress = AbortOnDropHandle::new(n0_future::task::spawn(
@@ -699,18 +664,17 @@ impl Client {
         let store = MemStore::new();
         let blobs = BlobsProtocol::new(
             &store,
-            None
-            // Some(EventSender::new(
-            //     progress_tx,
-            //     EventMask {
-            //         connected: ConnectMode::Notify,
-            //         get: provider::events::RequestMode::NotifyLog,
-            //         ..EventMask::DEFAULT
-            //     },
-            // )),
+            None, // Some(EventSender::new(
+                 //     progress_tx,
+                 //     EventMask {
+                 //         connected: ConnectMode::Notify,
+                 //         get: provider::events::RequestMode::NotifyLog,
+                 //         ..EventMask::DEFAULT
+                 //     },
+                 // )),
         );
 
-        let abs_path = std::path::absolute(path.as_ref().to_path_buf())?;
+        let abs_path = absolute(path.as_ref().to_path_buf())?;
         let tag = store.blobs().add_path(abs_path).await?;
 
         // extract as Store?
@@ -735,7 +699,8 @@ impl Client {
         // let endpoint_id = router.endpoint().id();
         let endpoint_id = endpoint.id();
         // use this to respond back to the other peers requesting the file.
-        let ticket = BlobTicket::new(endpoint_id.into(), tag.hash, tag.format);
+        // TODO: Where does this ticket go? Is this how we use to advertise the file from DHT?
+        let _ticket = BlobTicket::new(endpoint_id.into(), tag.hash, tag.format);
 
         let mut network_handlers = Vec::new();
 
@@ -750,7 +715,11 @@ impl Client {
         }
 
         network_handlers.join_all().await;
-        time::timeout(Duration::from_secs(2), router.shutdown()).await??;
+        time::timeout(
+            Duration::from_secs(ROUTER_TIMEOUT_DURATION_SECONDS),
+            router.shutdown(),
+        )
+        .await??;
         drop(router);
 
         Ok(())
